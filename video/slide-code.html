@@ -1,0 +1,30 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { width:1920px; height:1080px; background:#0b1026; color:#fff;
+    font-family:"Trebuchet MS",Verdana,sans-serif; overflow:hidden; position:relative; }
+  .wrap { position:relative; padding:110px 140px; }
+  .kicker { color:#8fa3d9; font-size:34px; letter-spacing:.35em; text-transform:uppercase; }
+  h1 { font-size:96px; margin:22px 0 44px; }
+  h1 .neon { color:#7fd8ff; }
+  .code { background:#0a0e1f; border:2px solid #2c3f7d; border-radius:24px;
+    padding:42px 54px; font-family:"DejaVu Sans Mono",monospace; font-size:30px; line-height:1.7; }
+  .k { color:#c792ea; } .f { color:#7fd8ff; } .s { color:#ffd94d; } .c { color:#5b6b8c; } .n { color:#eaf0ff; }
+  .foot { margin-top:44px; font-size:36px; color:#cdd9ff; }
+  .foot b { color:#ffd94d; }
+</style></head><body><div class="wrap">
+  <div class="kicker">The real code it wrote</div>
+  <h1>One button. <span class="neon">That's the whole game.</span></h1>
+  <div class="code">
+<span class="c">// one button: SPACE / click / tap to hop (a second hop mid-air)</span><br>
+<span class="k">function</span> <span class="f">hop</span>() {<br>
+&nbsp;&nbsp;<span class="k">if</span> (phase === <span class="s">"start"</span>) { phase = <span class="s">"play"</span>; <span class="k">return</span>; }<br>
+&nbsp;&nbsp;<span class="k">if</span> (rocket.hops &lt; <span class="n">2</span>) {<br>
+&nbsp;&nbsp;&nbsp;&nbsp;rocket.vy = rocket.hops === <span class="n">0</span> ? -<span class="n">11.5</span> : -<span class="n">9.5</span>;<br>
+&nbsp;&nbsp;&nbsp;&nbsp;rocket.hops++; <span class="f">sfx.hop</span>();<br>
+&nbsp;&nbsp;}<br>
+}<br>
+<span class="c">// islands chain off each other's edge — every gap stays jumpable</span><br>
+<span class="k">const</span> isl = <span class="f">makeIsland</span>(prev.x + prev.w + <span class="n">50</span> + Math.<span class="f">random</span>() * <span class="n">60</span>, prev.y);
+  </div>
+  <div class="foot">Then it play-tested it in a real browser — and <b>fixed the gaps it couldn't jump.</b></div>
+</div></body></html>
