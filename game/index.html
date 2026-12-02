@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Star Hopper — a one-button game</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #0b1026; height: 100%; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; font-family: "Trebuchet MS", Verdana, sans-serif; }
+  #wrap { position: relative; width: min(96vw, 960px); aspect-ratio: 16 / 9; }
+  canvas { width: 100%; height: 100%; display: block; border-radius: 12px;
+           box-shadow: 0 0 60px rgba(90, 120, 255, .35); background: #0b1026; }
+  #hint { position: absolute; left: 0; right: 0; bottom: -28px; text-align: center;
+          color: #8fa3d9; font-size: 13px; letter-spacing: .04em; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="960" height="540"></canvas>
+  <div id="hint">SPACE or CLICK to hop &nbsp;·&nbsp; R to restart &nbsp;·&nbsp; M to mute</div>
+</div>
+<script>
+"use strict";
+/*
+ * STAR HOPPER — a tiny one-button browser game.
+ * One prompt built it: a little rocket hops between floating islands,
+ * catches stars, and the game ends when it falls.
+ * Controls: SPACE / click / tap to hop (a second hop mid-air is allowed).
+ * R restarts, M mutes. Best score is kept in localStorage.
+ */
+const cv = document.getElementById("game");
+const ctx = cv.getContext("2d");
+const W = 960, H = 540, GROUND_Y = 500;
+
+// ---------- audio (WebAudio, no files) ----------
+let audio = null, muted = false;
+function beep(freq, dur, type, vol) {
+  if (muted) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = type || "sine"; o.frequency.value = freq;
+    g.gain.setValueAtTime(vol || 0.15, audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + dur);
+    o.connect(g); g.connect(audio.destination);
+    o.start(); o.stop(audio.currentTime + dur);
+  } catch (e) { /* audio is a nice-to-have */ }
+}
+const sfx = {
+  hop:  () => beep(420, 0.12, "triangle", 0.18),
+  hop2: () => beep(560, 0.10, "triangle", 0.14),
+  star: () => { beep(880, 0.10, "sine", 0.20); setTimeout(() => beep(1320, 0.14, "sine", 0.16), 60); },
+  fall: () => beep(160, 0.45, "sawtooth", 0.12),
+};
+
+// ---------- state ----------
+let phase = "start";           // start | play | over
+let score = 0, best = +(localStorage.getItem("starhopper-best") || 0);
+let speed = 2.6, distance = 0, frames = 0;
+let islands = [], stars = [], parts = [];
+let rocket = { x: 180, y: 300, vy: 0, hops: 0, tilt: 0 };
+
+function reset() {
+  score = 0; speed = 2.6; distance = 0; frames = 0;
+  islands = []; stars = []; parts = [];
+  rocket = { x: 180, y: 300, vy: 0, hops: 0, tilt: 0 };
+  // opening island under the rocket, then a trail of islands ahead
+  islands.push({ x: 60, y: 380, w: 320, h: 26 });
+  // Chain islands off the previous island's RIGHT edge, so the gap between
+  // islands stays jumpable (50–110px; one hop covers ~120px at start speed).
+  let prev = islands[0];
+  while (prev.x + prev.w < W + 400) {
+    const isl = makeIsland(prev.x + prev.w + 50 + Math.random() * 60, prev.y);
+    prev = isl;
+    islands.push(isl);
+  }
+}
+function makeIsland(x, prevY) {
+  const w = 110 + Math.random() * 120;
+  // Keep the next island within one jump of the last: a single hop climbs
+  // ~130px, so cap the step to 70px and the band to 230–450.
+  const y = Math.max(230, Math.min(450, prevY + (Math.random() * 140 - 70)));
+  const isl = { x, y, w, h: 26 };
+  if (Math.random() < 0.55) stars.push({ x: x + w / 2, y: y - 46, r: 13, got: false });
+  return isl;
+}
+
+// ---------- input: ONE button ----------
+function hop() {
+  if (phase === "start") { phase = "play"; return; }
+  if (phase === "over") { return; }
+  if (rocket.hops < 2) {
+    rocket.vy = rocket.hops === 0 ? -11.5 : -9.5;
+    rocket.hops++;
+    rocket.hops === 1 ? sfx.hop() : sfx.hop2();
+    burst(rocket.x, rocket.y + 16, "#9fd8ff", 6);
+  }
+}
+function restart() { reset(); phase = "play"; }
+window.addEventListener("keydown", (e) => {
+  if (e.code === "Space" || e.code === "ArrowUp") { e.preventDefault(); hop(); }
+  if (e.code === "KeyR" && phase === "over") restart();
+  if (e.code === "KeyM") muted = !muted;
+});
+cv.addEventListener("pointerdown", () => {
+  if (phase === "over") restart(); else hop();
+});
+
+// ---------- particles ----------
+function burst(x, y, color, n) {
+  for (let i = 0; i < n; i++) {
+    parts.push({ x, y, vx: (Math.random() - 0.5) * 4, vy: -Math.random() * 3,
+                 life: 22, color });
+  }
+}
+
+// ---------- update ----------
+function update() {
+  frames++;
+  if (phase !== "play") return;
+  distance += speed;
+  speed = Math.min(6.5, 2.6 + distance / 9000);
+
+  // physics
+  rocket.vy = Math.min(rocket.vy + 0.5, 15);
+  rocket.y += rocket.vy;
+  rocket.tilt = Math.max(-0.4, Math.min(0.5, rocket.vy * 0.03));
+
+  // scroll the world left; recycle islands
+  for (const isl of islands) isl.x -= speed;
+  for (const s of stars) s.x -= speed;
+  islands = islands.filter((i) => i.x + i.w > -40);
+  stars = stars.filter((s) => s.x > -40 && !s.got);
+  const last = islands[islands.length - 1];
+  if (last && last.x < W + 200) islands.push(makeIsland(last.x + last.w + 50 + Math.random() * 60, last.y));
+
+  // landing
+  let onGround = false;
+  for (const isl of islands) {
+    if (rocket.vy >= 0 && rocket.x + 14 > isl.x && rocket.x - 14 < isl.x + isl.w &&
+        rocket.y + 16 >= isl.y && rocket.y + 16 <= isl.y + isl.h + 14) {
+      rocket.y = isl.y - 16; rocket.vy = 0; rocket.hops = 0; onGround = true;
+    }
+  }
+  if (onGround && frames % 6 === 0) burst(rocket.x - 10, rocket.y + 16, "#7fb2ff", 1);
+
+  // stars
+  for (const s of stars) {
+    const dx = rocket.x - s.x, dy = rocket.y - s.y;
+    if (dx * dx + dy * dy < 44 * 44) {
+      s.got = true; score++;
+      sfx.star(); burst(s.x, s.y, "#ffd94d", 12);
+    }
+  }
+
+  // fell off the world?
+  if (rocket.y > H + 40) {
+    phase = "over"; sfx.fall();
+    if (score > best) { best = score; localStorage.setItem("starhopper-best", best); }
+    burst(rocket.x, H - 30, "#ff7b7b", 20);
+  }
+  for (const p of parts) { p.x += p.vx; p.y += p.vy; p.vy += 0.12; p.life--; }
+  parts = parts.filter((p) => p.life > 0);
+}
+
+// ---------- draw ----------
+function drawStar(x, y, r, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI) / 5, rr = i % 2 === 0 ? r : r * 0.45;
+    ctx[i === 0 ? "moveTo" : "lineTo"](x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+  }
+  ctx.closePath(); ctx.fill();
+}
+function draw() {
+  // sky
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0, "#0b1026"); sky.addColorStop(0.6, "#1b2a5e"); sky.addColorStop(1, "#3a2a6e");
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+  // background stars
+  ctx.fillStyle = "rgba(255,255,255,.7)";
+  for (let i = 0; i < 70; i++) {
+    const sx = (i * 137) % W, sy = (i * 89) % 300;
+    ctx.globalAlpha = 0.25 + ((i * 7) % 10) / 16;
+    ctx.fillRect(sx, sy, 2, 2);
+  }
+  ctx.globalAlpha = 1;
+  // moon
+  ctx.fillStyle = "#f4ead2"; ctx.beginPath(); ctx.arc(830, 80, 34, 0, 7); ctx.fill();
+  ctx.fillStyle = "#e0d3ae"; ctx.beginPath(); ctx.arc(820, 72, 7, 0, 7); ctx.arc(842, 90, 5, 0, 7); ctx.fill();
+
+  // islands
+  for (const isl of islands) {
+    ctx.fillStyle = "#2e7d4f";
+    ctx.beginPath(); ctx.roundRect(isl.x, isl.y, isl.w, isl.h, 12); ctx.fill();
+    ctx.fillStyle = "#8a5a2b";
+    ctx.beginPath(); ctx.moveTo(isl.x + 8, isl.y + isl.h - 2);
+    ctx.lineTo(isl.x + isl.w - 8, isl.y + isl.h - 2);
+    ctx.lineTo(isl.x + isl.w / 2 + 14, isl.y + isl.h + 26); ctx.lineTo(isl.x + isl.w / 2 - 14, isl.y + isl.h + 26);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "#57c785";
+    ctx.fillRect(isl.x + 6, isl.y + 2, isl.w - 12, 5);
+  }
+  // stars
+  for (const s of stars) drawStar(s.x, s.y + Math.sin(frames / 14 + s.x) * 3, s.r, "#ffd94d");
+  // particles
+  for (const p of parts) { ctx.globalAlpha = p.life / 22; ctx.fillStyle = p.color; ctx.fillRect(p.x, p.y, 4, 4); }
+  ctx.globalAlpha = 1;
+
+  // rocket
+  ctx.save();
+  ctx.translate(rocket.x, rocket.y); ctx.rotate(rocket.tilt);
+  ctx.fillStyle = "#ff5a5a";
+  ctx.beginPath(); ctx.moveTo(0, -18); ctx.lineTo(12, 12); ctx.lineTo(-12, 12); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(0, -2, 6, 0, 7); ctx.fill();
+  ctx.fillStyle = "#ffb347";
+  ctx.beginPath(); ctx.moveTo(-7, 12); ctx.lineTo(0, 24 + Math.random() * 8); ctx.lineTo(7, 12); ctx.closePath(); ctx.fill();
+  ctx.restore();
+
+  // HUD
+  ctx.fillStyle = "rgba(255,255,255,.92)"; ctx.textAlign = "center";
+  ctx.font = "bold 30px 'Trebuchet MS', sans-serif";
+  ctx.fillText("★ " + score, W / 2, 44);
+  ctx.font = "16px 'Trebuchet MS', sans-serif"; ctx.textAlign = "right";
+  ctx.fillStyle = "rgba(255,255,255,.65)";
+  ctx.fillText("BEST " + best, W - 18, 40);
+
+  if (phase === "start") {
+    ctx.fillStyle = "rgba(5,8,24,.55)"; ctx.fillRect(0, 0, W, H);
+    ctx.textAlign = "center"; ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 64px 'Trebuchet MS', sans-serif";
+    ctx.fillText("STAR HOPPER", W / 2, 210);
+    ctx.font = "22px 'Trebuchet MS', sans-serif"; ctx.fillStyle = "#ffd94d";
+    ctx.fillText("one button · one rocket · all the stars", W / 2, 252);
+    ctx.font = "20px 'Trebuchet MS', sans-serif"; ctx.fillStyle = "#cdd9ff";
+    ctx.fillText("Press SPACE or CLICK to hop — don't fall!", W / 2, 320);
+    ctx.fillStyle = "#8fa3d9"; ctx.font = "16px 'Trebuchet MS', sans-serif";
+    ctx.fillText("Built by an AI agent from a single prompt", W / 2, 360);
+  }
+  if (phase === "over") {
+    ctx.fillStyle = "rgba(5,8,24,.6)"; ctx.fillRect(0, 0, W, H);
+    ctx.textAlign = "center"; ctx.fillStyle = "#ff7b7b";
+    ctx.font = "bold 56px 'Trebuchet MS', sans-serif";
+    ctx.fillText("GAME OVER", W / 2, 200);
+    ctx.fillStyle = "#ffffff"; ctx.font = "bold 34px 'Trebuchet MS', sans-serif";
+    ctx.fillText("Score  " + score + "  ·  Best  " + best, W / 2, 268);
+    ctx.fillStyle = "#cdd9ff"; ctx.font = "20px 'Trebuchet MS', sans-serif";
+    ctx.fillText("Press R or CLICK to fly again", W / 2, 320);
+  }
+}
+
+reset();
+// tiny read-only probe for automated play-testing (no gameplay effect)
+window.__game = {
+  get phase() { return phase; },
+  get score() { return score; },
+  get best() { return best; },
+  get rocket() { return { x: rocket.x, y: rocket.y, vy: rocket.vy, hops: rocket.hops }; },
+  get islands() { return islands.map((i) => ({ x: i.x, y: i.y, w: i.w })); },
+};
+(function loop() { update(); draw(); requestAnimationFrame(loop); })();
+</script>
+</body>
+</html>
